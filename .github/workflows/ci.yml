@@ -271,9 +271,9 @@ jobs:
         # crash, never nothing.
         run: node mobile/scripts/test-account-export.mjs
 
-      - name: Free plan daily-limit table test
-        # EXPO_PUBLIC_FREEMIUM_ENABLED (off by default): 3 detailed checks a
-        # day reset at local midnight, 7 unlimited days after install, a paid
+      - name: Free plan monthly-limit table test
+        # EXPO_PUBLIC_FREEMIUM_ENABLED (off by default): the server's monthly
+        # manual-check limit (reset on the 1st) after its unlocked days, a paid
         # account unlimited (7-day offline grace), the paywall opening by
         # itself once a day, a listed link still "dangerous" after the limit,
         # and a store build never linking out to the web checkout.
@@ -405,6 +405,17 @@ jobs:
         # phone maker's own battery manager is never ticked; and every
         # template-literal key the card builds exists in all 10 locales.
         run: node mobile/scripts/test-keep-alive.mjs
+
+      - name: Device test 2026-11-11 table test
+        # What a Galaxy and an iPhone showed: Settings → Plan said "free" under
+        # an active subscription; a "Try these" example no longer existed (the
+        # dangerous one is now the blocklist's own canary); VoiceOver read the
+        # back button as "(tabs)"; Arabic → Russian stayed mirrored with the
+        # shield on (direction judged by what the app asked for, JS restarted);
+        # the paywall ran under Android's navigation bar; Terms / Privacy
+        # opened in English; History dates used the phone's format; the ongoing
+        # notification kept the old language.
+        run: node --experimental-strip-types mobile/scripts/test-device-fixes.mjs
 
       - name: Shared message handoff regression test
         # Report #5: a second SMS shared to an open message screen must be

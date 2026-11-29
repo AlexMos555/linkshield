@@ -205,6 +205,17 @@ class Settings(BaseSettings):
     free_account_device_limit: int = 2
     entitlement_grace_hours: int = 72
 
+    # The free plan (founder decision 2026-11-04, docs/ACCOUNTS_BILLING_PLAN.md §5):
+    # FREE_MANUAL_CHECKS_PER_MONTH manual site checks per calendar month after
+    # FREE_UNLIMITED_DAYS_AFTER_INSTALL days with everything unlocked. Published
+    # by GET /api/v1/pricing/for-country (`free`); the app and the site read
+    # them from there, so a change here needs no app release. The phone does
+    # the counting (no site names or check history are kept on the server).
+    # Automatic protection (scam list, DNS, link guard, iPhone SMS filter) is
+    # never limited.
+    free_manual_checks_per_month: int = Field(default=5, ge=0, le=1000)
+    free_unlimited_days_after_install: int = Field(default=7, ge=0, le=365)
+
     # Rate limits — authenticated (per user)
     free_tier_daily_limit: int = 10
     paid_tier_daily_limit: int = 10000
@@ -249,12 +260,38 @@ class Settings(BaseSettings):
     # POST /api/v1/explain (anonymous): live Haiku calls a day for the whole
     # service; past it, cached or template text (api/services/scam_explainer.py).
     explainer_daily_budget: int = 500
+    # Google Web Risk lookups a day for the whole service (cache hits are
+    # free). Billed past 100,000 a month; reached from anonymous routes
+    # (/public/check, /email/analyze: up to 100 link domains a request).
+    # Past it the lookup is skipped until the next UTC day and an alert goes
+    # out (paid_budget_exhausted) — raise it when real traffic needs more.
+    web_risk_daily_budget: int = 10_000
 
-    # Wall-clock budget for ONE fresh domain analysis (all sources, the site
-    # probes and the LLM judge). Checks still running at the deadline are cut
-    # off and named in the verdict's `checks_incomplete`. The phone waits 5 s
-    # and the app 6 s, so the verdict must be back well inside that.
-    analysis_budget_seconds: float = 3.0
+    # Wall-clock budget for ONE fresh domain analysis (all sources and the
+    # site probes) of /public/check, and the default of analyze_domain().
+    # Checks still running at the deadline are cut off and named in the
+    # verdict's `checks_incomplete`. The LLM judge is never waited for: only
+    # its cached opinion counts (api/services/llm_judge.opinion_now). The
+    # browser extension waits 3 s for the whole round trip (LOOKUP_TIMEOUT_MS
+    # in background/public-check.js; Safari's on the iPhone is the same code).
+    # Until 2026-11-04 this budget was those same 3 s, so an answer whose
+    # checks ran to the deadline arrived after the extension had given up
+    # (3.2-3.7 s from Dubai) and it used its offline verdict. 2.3 s leaves
+    # the network its share: a new connection from Dubai took 0.44-0.68 s
+    # (p50 0.54), a kept-alive one 0.26-0.35 s, so the client sees ~2.86 s at
+    # p95 on a median new connection and ~3.0 s on the slowest (0-2 of 232
+    # replayed answers still late there): the margin rests on the users being
+    # closer to EU West than Dubai is. Replayed over 235 live analyses
+    # (2026-11-04): server p95 3.02 -> 2.32 s, and no phishing site lost
+    # 'dangerous' — on heuristics and the ML model; Web Risk and IPQS ran
+    # without keys and OTX answered live for 23 hosts only. Lowering it
+    # further also needs analyzer.SOURCE_TIMEOUT_S and the site probes'
+    # limits (site_probes) lowered with it: tests/test_budget_fits_client_wait.py
+    # holds the arithmetic.
+    analysis_budget_seconds: float = 2.3
+    # The same for the app's /check (routers/check.py), which waits 12 s: a
+    # budget cut to the extension's wait would only cut its checks.
+    check_analysis_budget_seconds: float = 3.0
 
     # Load shedding (api/services/load_shedding.py, docs/runbooks/capacity.md).
     # Every limit is PER WORKER PROCESS (WEB_CONCURRENCY=2: twice per
@@ -281,8 +318,8 @@ class Settings(BaseSettings):
     # Fresh analyses running at once (the full fan-out of /check and the fresh
     # path of /public/check); past it /public/check answers 503. One /check
     # runs at most a quarter of them; the rest of its batch waits its turn.
-    # 32: a fresh analysis takes up to the 3 s budget (p50 1.4 s in the
-    # 2026-08-17 benchmark), so ~10-20 fresh analyses/s per worker. Not
+    # 32: a fresh analysis takes up to the budget above (it was 3 s then; p50
+    # 1.4 s in the 2026-08-17 benchmark), so ~10-20 fresh analyses/s per worker. Not
     # measured against prod latency yet (the local run used stub sources of
     # 40-400 ms) — see docs/runbooks/capacity.md before lowering it.
     load_shed_fresh_analysis_max_inflight: int = 32
@@ -384,6 +421,21 @@ class Settings(BaseSettings):
     # SMS_TEXT_MODEL_ENABLED=false: the SMS text model stops scoring messages;
     # the message rules and the link check keep working.
     sms_text_model_enabled: bool = True
+    # Crowd-sourced caller verdicts (POST /phone/report, the scam/spam/legit
+    # tally in GET /phone/lookup). OFF: `phone_reports` keeps bare counters
+    # with no reporter identity, so one account could label any number "scam"
+    # with 3 votes or erase a real warning with "legit" votes (security report
+    # of 2026-11-13). While off, reports are not stored and lookup answers
+    # from the operator-curated `verified_numbers` only. Do not switch on
+    # before votes are counted once per reporter and can be pruned.
+    phone_crowd_reports_enabled: bool = False
+    # Typosquat Watchtower (/api/v1/watchtower/*, the `typosquat_alerts`
+    # lookup in the analyzer). OFF: any account could watch any name with no
+    # proof of owning it, and the look-alike hosts its scan found were then
+    # scored up for every user (watch `targer.com`, and `target.com` turns
+    # "caution"). No shipped client uses it. Do not switch on before a brand
+    # has to be proven (DNS record or site file) by whoever adds it.
+    watchtower_enabled: bool = False
     # Optional, 0 < x < 1. Unset = the thresholds shipped in the APK. The phone
     # only ever RAISES a threshold with these (MessageAnalyzer: quieter, never
     # louder), so a typo cannot turn every SMS into a warning. A value that is

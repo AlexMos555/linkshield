@@ -613,7 +613,9 @@ export interface paths {
          * @description Public domain safety check. No auth required.
          *
          *     Runs the full analyzer (threat-intel fan-out, site probes, ML, LLM judge)
-         *     inside a ~3 s budget, behind these short-circuits and defenses:
+         *     inside a 2.3 s budget (config.analysis_budget_seconds: the browser
+         *     extension waits 3 s for the whole round trip), behind these
+         *     short-circuits and defenses:
          *
          *       1. Top-domain allowlist (instant safe for popular sites that are not
          *          shared platforms — no API calls).
@@ -623,7 +625,8 @@ export interface paths {
          *          onedrive.live.com, disk.yandex.kz): a fixed "real service, we cannot
          *          vouch for the page" caution (verdict_basis 'user_content'), no analysis.
          *       4. Per-endpoint Redis cache, in its own namespace: a day for a full
-         *          verdict, less for a not-found or partial one.
+         *          verdict, less for a not-found or partial one, and one resting on
+         *          Google only while Google's answer is valid.
          *       5. A fresh-analysis cap per minute — per IP, or per install when the
          *          app sends X-Cleanway-Install (CGNAT: one IP, thousands of phones).
          *       6. SINGLEFLIGHT coalescing: N concurrent requests for the same fresh
@@ -633,6 +636,10 @@ export interface paths {
          *     'threat_intel' are evidence a client may block on; everything else is
          *     advice. `exists` is false for a domain that does not exist, and
          *     `checks_incomplete` names checks the time budget cut off.
+         *     `advisory_ttl` (seconds, null when no reason is Google's) is how long a
+         *     verdict resting on Google may still be shown from a cache: Web Risk allows
+         *     a warning only while Google's answer is valid. 0: show it now, keep it
+         *     nowhere.
          */
         get: operations["public_check_api_v1_public_check__domain__get"];
         put?: never;
@@ -1226,8 +1233,9 @@ export interface paths {
          * Report Phone
          * @description Record a scam/spam/legit report against a hashed phone number.
          *
-         *     Auth required — we throttle per user, which prevents the most common
-         *     mass-poisoning attack on crowd-sourced number databases.
+         *     Auth required and throttled per user. That alone does not stop one
+         *     account from voting many times on one number, so storage is switched
+         *     off by default (Settings.phone_crowd_reports_enabled).
          */
         post: operations["report_phone_api_v1_phone_report_post"];
         delete?: never;
@@ -1253,6 +1261,8 @@ export interface paths {
          *       can show "📞 Sberbank (bank)".
          *     - `scam` / `spam` — 3+ reports of that kind dominate the counts.
          *     - `legit` — opposite: legitimate reports outweigh.
+         *       (Crowd verdicts are served only when
+         *       Settings.phone_crowd_reports_enabled is on; off by default.)
          *     - `unknown` — no data; native UI shows no badge.
          */
         get: operations["lookup_phone_api_v1_phone_lookup__phone_hash__get"];
@@ -2148,6 +2158,8 @@ export interface components {
             exists?: boolean | null;
             /** Checks Incomplete */
             checks_incomplete?: string[];
+            /** Sources Down */
+            sources_down?: string[];
         };
         /**
          * EffectiveSkillResponse
@@ -2275,13 +2287,19 @@ export interface components {
              */
             list_blocking_unlimited: boolean;
             /**
-             * Detailed Checks Per Day
-             * @description Detailed checks (verdict, reasons, the scheme explained) a day without a plan.
+             * Manual Checks
+             * @description Manual site checks (a site typed, pasted or shared into the app, with the verdict, the reasons and the scheme explained) per period without a plan. FREE_MANUAL_CHECKS_PER_MONTH; the app enforces this number.
              */
-            detailed_checks_per_day: number;
+            manual_checks: number;
+            /**
+             * Manual Checks Period
+             * @description The counting period: a calendar month on the phone's clock (resets on the 1st).
+             * @constant
+             */
+            manual_checks_period: "month";
             /**
              * Unlimited Days After Install
-             * @description Days after install with everything unlimited, no card.
+             * @description Days after install with everything unlocked, no card (FREE_UNLIMITED_DAYS_AFTER_INSTALL).
              */
             unlimited_days_after_install: number;
         };
